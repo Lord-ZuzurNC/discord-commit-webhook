@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.1](https://github.com/Lord-ZuzurNC/discord-commit-webhook/compare/v1.5.0...v1.5.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* **deps-dev:** bump prettier from 3.9.10 to 3.10.1 ([#14](https://github.com/Lord-ZuzurNC/discord-commit-webhook/issues/14)) ([2b5c3ee](https://github.com/Lord-ZuzurNC/discord-commit-webhook/commit/2b5c3ee5fb56d70a9ff106130751ef8bcb79b247))
+
 ## [1.5.0](https://github.com/Lord-ZuzurNC/discord-commit-webhook/compare/v1.4.0...v1.5.0) (2026-10-18)
 
 
