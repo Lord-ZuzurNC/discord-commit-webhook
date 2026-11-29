@@ -21429,10 +21429,11 @@ function getIDToken(aud) {
 
 // src/event.js
 var import_node_fs = require("node:fs");
-function loadPushEvent({ eventName, eventPath }) {
-  if (eventName !== "push") {
+var SUPPORTED_EVENTS = ["push", "release"];
+function loadEvent({ eventName, eventPath }) {
+  if (!SUPPORTED_EVENTS.includes(eventName)) {
     throw new Error(
-      `This action only supports the "push" event, but it was triggered by "${eventName}".`
+      `This action only supports the "push" and "release" events, but it was triggered by "${eventName}".`
     );
   }
   if (!eventPath) {
@@ -21444,15 +21445,24 @@ function loadPushEvent({ eventName, eventPath }) {
   try {
     raw = (0, import_node_fs.readFileSync)(eventPath, "utf8");
   } catch (err) {
-    throw new Error(`Could not read the push event payload at "${eventPath}": ${err.message}`);
-  }
-  try {
-    return JSON.parse(raw);
-  } catch (err) {
     throw new Error(
-      `Could not parse the push event payload at "${eventPath}" as JSON: ${err.message}`
+      `Could not read the ${eventName} event payload at "${eventPath}": ${err.message}`
     );
   }
+  let payload;
+  try {
+    payload = JSON.parse(raw);
+  } catch (err) {
+    throw new Error(
+      `Could not parse the ${eventName} event payload at "${eventPath}" as JSON: ${err.message}`
+    );
+  }
+  if (eventName === "release" && (typeof payload?.action !== "string" || typeof payload.release !== "object" || payload.release === null)) {
+    throw new Error(
+      `The release event payload at "${eventPath}" has no "action" or no "release" object.`
+    );
+  }
+  return payload;
 }
 
 // src/format.js
@@ -21481,6 +21491,16 @@ var FORMAT_SPECS = {
     key: "moreFormat",
     placeholders: ["count", "commits"],
     default: "\u2026and {count} more"
+  },
+  release_title_format: {
+    key: "releaseTitleFormat",
+    placeholders: ["repo", "tag", "name", "author"],
+    default: "\u{1F3F7}\uFE0F New release: {name}"
+  },
+  release_footer_format: {
+    key: "releaseFooterFormat",
+    placeholders: ["repo", "tag", "author"],
+    default: "{repo} \xB7 {tag}"
   }
 };
 var DEFAULT_FORMATS = Object.fromEntries(
@@ -21955,6 +21975,66 @@ function buildEmbed(payload, config) {
   };
 }
 
+// src/release-embed.js
+function fitNotes(notes, htmlUrl, hideLinks) {
+  if (Array.from(notes).length <= LIMITS.description) {
+    return notes;
+  }
+  if (hideLinks || !htmlUrl) {
+    return clampText(notes, LIMITS.description);
+  }
+  const trailer = `
+
+[Read the full notes \u2192](${htmlUrl})`;
+  return clampText(notes, LIMITS.description - Array.from(trailer).length) + trailer;
+}
+function buildReleaseEmbed(payload, config) {
+  const release = payload.release ?? {};
+  const tag = typeof release.tag_name === "string" ? release.tag_name : "";
+  const login = release.author?.login;
+  const identities = censoringRequested(config) ? collectIdentities([], login, {
+    includeAuthors: Boolean(config.censorUsername),
+    explicitNames: config.censorNames ?? []
+  }) : [];
+  const scrub = (text) => identities.length > 0 ? scrubIdentities(text, identities) : text;
+  let author = "";
+  if (typeof login === "string" && login.length > 0) {
+    author = isCensoredIdentity(login, identities) ? censorLabel(login) : login;
+  }
+  const name = scrub(
+    typeof release.name === "string" && release.name.length > 0 ? release.name : tag
+  );
+  const repo = repoDisplayName(config, payload);
+  let notes = typeof release.body === "string" ? release.body : "";
+  if (config.hideLinks) {
+    notes = stripUrls(notes);
+  }
+  notes = scrub(notes);
+  const title = applyFormat(
+    config.releaseTitleFormat ?? DEFAULT_FORMATS.releaseTitleFormat,
+    { repo, tag, name, author },
+    "release_title_format"
+  );
+  const header = applyFormat(
+    config.releaseFooterFormat ?? DEFAULT_FORMATS.releaseFooterFormat,
+    { repo, tag, author },
+    "release_footer_format"
+  );
+  const embedAuthor = { name: clampText(header, LIMITS.authorName) };
+  if (!config.hideLinks && release.html_url) {
+    embedAuthor.url = release.html_url;
+  }
+  const description = fitNotes(notes, release.html_url, config.hideLinks);
+  return {
+    author: embedAuthor,
+    title: clampText(title, LIMITS.title),
+    // Discord rejects an empty description; a release without notes omits it.
+    ...description.length > 0 && { description },
+    timestamp: release.published_at,
+    color: config.color
+  };
+}
+
 // src/delivery.js
 var MAX_ATTEMPTS = 3;
 function defaultSleep(ms) {
@@ -22040,32 +22120,38 @@ async function safeReadText(response) {
     return "<unreadable response body>";
   }
 }
+function skip(reason) {
+  notice(reason);
+  setOutput("skipped", "true");
+  setOutput("delivered", "false");
+  setOutput("message_id", "");
+}
 async function run() {
-  const payload = loadPushEvent({
-    eventName: process.env.GITHUB_EVENT_NAME,
-    eventPath: process.env.GITHUB_EVENT_PATH
-  });
+  const eventName = process.env.GITHUB_EVENT_NAME;
+  const payload = loadEvent({ eventName, eventPath: process.env.GITHUB_EVENT_PATH });
+  const isRelease = eventName === "release";
+  if (isRelease && payload.action !== "published") {
+    skip(`The release was ${payload.action}, not published; nothing to post.`);
+    return;
+  }
   const commits = Array.isArray(payload.commits) ? payload.commits : [];
-  if (commits.length === 0) {
-    notice("The push carried no commits; nothing to post.");
-    setOutput("skipped", "true");
-    setOutput("delivered", "false");
-    setOutput("message_id", "");
+  if (!isRelease && commits.length === 0) {
+    skip("The push carried no commits; nothing to post.");
     return;
   }
   const config = readInputs(core_exports);
   if (censoringRequested(config) && !config.hideLinks) {
     warning(
-      "Censoring masks the visible names, but the commit links still contain the account that owns the repository. Set hide_links: true as well if the account must not appear at all."
+      "Censoring masks the visible names, but the commit and release links still contain the account that owns the repository. Set hide_links: true as well if the account must not appear at all."
     );
   }
   const risky = riskyNames(config.censorNames);
   if (risky.length > 0) {
     warning(
-      `These censor_names entries are short or are ordinary words, so they will also redact those words from commit messages: ${risky.join(", ")}.`
+      `These censor_names entries are short or are ordinary words, so they will also redact those words from commit messages and release notes: ${risky.join(", ")}.`
     );
   }
-  const embed = buildEmbed(payload, config);
+  const embed = isRelease ? buildReleaseEmbed(payload, config) : buildEmbed(payload, config);
   const body = { embeds: [embed] };
   if (config.webhookUsername) {
     body.username = config.webhookUsername;

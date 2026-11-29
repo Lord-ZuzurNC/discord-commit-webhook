@@ -19,13 +19,10 @@ const distEntryPoint = join(projectRoot, 'dist', 'index.js');
  * `"commonjs"`, Node refuses to load the esbuild CJS bundle at all. A test
  * against `src/index.js` alone cannot catch that class of bug.
  */
-test('the committed dist/index.js bundle loads and runs as CommonJS, and delivers a push event', async (t) => {
-  if (!existsSync(distEntryPoint)) {
-    t.skip('dist/index.js has not been built yet; run "npm run build" first');
-    return;
-  }
-
+/** Run the bundle once against a fake webhook server; returns the exit code, stderr and request. */
+async function runDist(t, eventName, payload) {
   const dir = mkdtempSync(join(tmpdir(), 'dist-smoke-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const outputPath = join(dir, 'outputs.env');
   writeFileSync(outputPath, '');
 
@@ -45,28 +42,11 @@ test('the committed dist/index.js bundle loads and runs as CommonJS, and deliver
   t.after(() => new Promise((resolve) => server.close(resolve)));
 
   const eventPath = join(dir, 'event.json');
-  writeFileSync(
-    eventPath,
-    JSON.stringify({
-      ref: 'refs/heads/main',
-      compare: 'https://github.com/acme/widgets/compare/aaa...bbb',
-      repository: { full_name: 'acme/widgets' },
-      pusher: { name: 'octocat' },
-      commits: [
-        {
-          id: '1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-          message: 'smoke test commit',
-          url: 'https://github.com/acme/widgets/commit/1111111',
-          timestamp: '2026-01-01T10:00:00Z',
-          author: { username: 'alice' },
-        },
-      ],
-    }),
-  );
+  writeFileSync(eventPath, JSON.stringify(payload));
 
   const env = {
     ...process.env,
-    GITHUB_EVENT_NAME: 'push',
+    GITHUB_EVENT_NAME: eventName,
     GITHUB_EVENT_PATH: eventPath,
     GITHUB_OUTPUT: outputPath,
     INPUT_WEBHOOK_URL: `http://127.0.0.1:${port}/webhook/1/a`,
@@ -93,9 +73,57 @@ test('the committed dist/index.js bundle loads and runs as CommonJS, and deliver
     child.on('close', (exitCode) => resolve({ code: exitCode, stdout, stderr: stderrOut }));
   });
 
+  return { code, stderr, received };
+}
+
+test('the committed dist/index.js bundle loads and runs as CommonJS, and delivers a push event', async (t) => {
+  if (!existsSync(distEntryPoint)) {
+    t.skip('dist/index.js has not been built yet; run "npm run build" first');
+    return;
+  }
+
+  const { code, stderr, received } = await runDist(t, 'push', {
+    ref: 'refs/heads/main',
+    compare: 'https://github.com/acme/widgets/compare/aaa...bbb',
+    repository: { full_name: 'acme/widgets' },
+    pusher: { name: 'octocat' },
+    commits: [
+      {
+        id: '1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        message: 'smoke test commit',
+        url: 'https://github.com/acme/widgets/commit/1111111',
+        timestamp: '2026-01-01T10:00:00Z',
+        author: { username: 'alice' },
+      },
+    ],
+  });
+
   assert.equal(code, 0, `dist/index.js must run cleanly as CommonJS; stderr: ${stderr}`);
   assert.ok(received, 'the fake webhook server should have received a request');
   assert.ok(received.body.embeds[0].description.includes('alice'));
+});
 
-  rmSync(dir, { recursive: true, force: true });
+test('the committed dist/index.js bundle delivers a published release event', async (t) => {
+  if (!existsSync(distEntryPoint)) {
+    t.skip('dist/index.js has not been built yet; run "npm run build" first');
+    return;
+  }
+
+  const { code, stderr, received } = await runDist(t, 'release', {
+    action: 'published',
+    repository: { full_name: 'acme/widgets' },
+    release: {
+      tag_name: 'v1.2.0',
+      name: 'Widgets 1.2',
+      body: 'smoke test notes',
+      html_url: 'https://github.com/acme/widgets/releases/tag/v1.2.0',
+      published_at: '2026-02-01T09:00:00Z',
+      author: { login: 'octocat' },
+    },
+  });
+
+  assert.equal(code, 0, `dist/index.js must run cleanly as CommonJS; stderr: ${stderr}`);
+  assert.ok(received, 'the fake webhook server should have received a request');
+  assert.equal(received.body.embeds[0].title, '🏷️ New release: Widgets 1.2');
+  assert.equal(received.body.embeds[0].description, 'smoke test notes');
 });

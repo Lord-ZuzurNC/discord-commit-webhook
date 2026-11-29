@@ -1,5 +1,5 @@
 name: 'Discord Commit Notifier'
-description: 'Post a push event summary to a Discord channel or thread via an incoming webhook.'
+description: 'Post a push summary or a published release to a Discord channel or thread via an incoming webhook.'
 author: 'Lord_ZuzurNC'
 
 inputs:
@@ -67,6 +67,14 @@ inputs:
     description: 'Layout of the trailing overflow line. Placeholders: {count} {commits}.'
     required: false
     default: '…and {count} more'
+  release_title_format:
+    description: 'Layout of the release embed title. Placeholders: {repo} {tag} {name} {author}.'
+    required: false
+    default: '🏷️ New release: {name}'
+  release_footer_format:
+    description: 'Layout of the release embed header. Placeholders: {repo} {tag} {author}.'
+    required: false
+    default: '{repo} · {tag}'
   webhook_username:
     description: 'Override the display name of the webhook poster.'
     required: false
@@ -86,7 +94,7 @@ outputs:
   message_id:
     description: 'The Discord message id when one was returned, otherwise the empty string.'
   skipped:
-    description: "'true' when the push carried no commits and nothing was posted."
+    description: "'true' when nothing was posted: a push with no commits, or a release action other than published."
 
 runs:
   using: 'node24'

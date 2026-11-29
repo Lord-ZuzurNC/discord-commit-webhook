@@ -1,7 +1,8 @@
 import * as core from '@actions/core';
-import { loadPushEvent } from './event.js';
+import { loadEvent } from './event.js';
 import { readInputs } from './inputs.js';
 import { buildEmbed, censoringRequested } from './embed.js';
+import { buildReleaseEmbed } from './release-embed.js';
 import { riskyNames } from './author.js';
 import { buildDeliveryUrl, deliverWebhook } from './delivery.js';
 
@@ -21,19 +22,29 @@ async function safeReadText(response) {
   }
 }
 
+function skip(reason) {
+  core.notice(reason);
+  core.setOutput('skipped', 'true');
+  core.setOutput('delivered', 'false');
+  core.setOutput('message_id', '');
+}
+
 export async function run() {
-  const payload = loadPushEvent({
-    eventName: process.env.GITHUB_EVENT_NAME,
-    eventPath: process.env.GITHUB_EVENT_PATH,
-  });
+  const eventName = process.env.GITHUB_EVENT_NAME;
+  const payload = loadEvent({ eventName, eventPath: process.env.GITHUB_EVENT_PATH });
+  const isRelease = eventName === 'release';
+
+  // `release` fires for every lifecycle step — created, edited, deleted… —
+  // but only publishing one (stable or prerelease) is news worth posting.
+  if (isRelease && payload.action !== 'published') {
+    skip(`The release was ${payload.action}, not published; nothing to post.`);
+    return;
+  }
 
   const commits = Array.isArray(payload.commits) ? payload.commits : [];
 
-  if (commits.length === 0) {
-    core.notice('The push carried no commits; nothing to post.');
-    core.setOutput('skipped', 'true');
-    core.setOutput('delivered', 'false');
-    core.setOutput('message_id', '');
+  if (!isRelease && commits.length === 0) {
+    skip('The push carried no commits; nothing to post.');
     return;
   }
 
@@ -44,7 +55,7 @@ export async function run() {
   // own. Say so rather than letting the option look stronger than it is.
   if (censoringRequested(config) && !config.hideLinks) {
     core.warning(
-      'Censoring masks the visible names, but the commit links still contain the account that owns the repository. Set hide_links: true as well if the account must not appear at all.',
+      'Censoring masks the visible names, but the commit and release links still contain the account that owns the repository. Set hide_links: true as well if the account must not appear at all.',
     );
   }
 
@@ -54,11 +65,11 @@ export async function run() {
   const risky = riskyNames(config.censorNames);
   if (risky.length > 0) {
     core.warning(
-      `These censor_names entries are short or are ordinary words, so they will also redact those words from commit messages: ${risky.join(', ')}.`,
+      `These censor_names entries are short or are ordinary words, so they will also redact those words from commit messages and release notes: ${risky.join(', ')}.`,
     );
   }
 
-  const embed = buildEmbed(payload, config);
+  const embed = isRelease ? buildReleaseEmbed(payload, config) : buildEmbed(payload, config);
 
   const body = { embeds: [embed] };
   if (config.webhookUsername) {
