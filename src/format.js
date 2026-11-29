@@ -31,6 +31,16 @@ export const FORMAT_SPECS = {
     placeholders: ['count', 'commits'],
     default: '…and {count} more',
   },
+  release_title_format: {
+    key: 'releaseTitleFormat',
+    placeholders: ['repo', 'tag', 'name', 'author'],
+    default: '🏷️ New release: {name}',
+  },
+  release_footer_format: {
+    key: 'releaseFooterFormat',
+    placeholders: ['repo', 'tag', 'author'],
+    default: '{repo} · {tag}',
+  },
 };
 
 export const DEFAULT_FORMATS = Object.fromEntries(

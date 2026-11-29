@@ -1,6 +1,6 @@
 # Discord Commit Notifier
 
-A GitHub Action that posts a summary of a `push` event to a Discord channel or forum thread, using a Discord incoming webhook.
+A GitHub Action that posts a summary of a `push` event, or a newly published release, to a Discord channel or forum thread, using a Discord incoming webhook.
 
 ## Contents
 
@@ -15,12 +15,16 @@ A GitHub Action that posts a summary of a `push` event to a Discord channel or f
     - [Keeping a format string in a file](#keeping-a-format-string-in-a-file)
   - [Outputs](#outputs)
   - [Posting into a thread or forum post](#posting-into-a-thread-or-forum-post)
+  - [Announcing releases](#announcing-releases)
   - [Getting a Discord webhook URL](#getting-a-discord-webhook-url)
     - [Do not add `/github` to the URL](#do-not-add-github-to-the-url)
   - [Pinning a version](#pinning-a-version)
   - [Licence](#licence)
 
 ## Quick start
+
+Only `webhook_url` is required.
+Every other input is listed below at its default value: uncomment the ones you need.
 
 ```yaml
 name: Notify Discord
@@ -36,6 +40,24 @@ jobs:
       - uses: Lord-ZuzurNC/discord-commit-webhook@v1
         with:
           webhook_url: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          # webhook_id: '' # alternative to webhook_url, together with webhook_token
+          # webhook_token: '' # alternative to webhook_url, together with webhook_id
+          # thread_id: '' # post into this thread or forum post instead of the channel
+          # repo_name: '' # overrides the repository name shown in the embed
+          # censor_username: false # mask everyone detected in the push
+          # censor_names: '' # mask only these names, one per line or comma-separated
+          # hide_links: false # emit no hyperlinks at all
+          # color: '7dbbe6'
+          # max_commits: 10 # clamped to 25
+          # commit_message_max_length: 120
+          # commit_format: '{sha} {subject} — {author}'
+          # title_format: '{count} new {commits}'
+          # repo_format: '{repo}' # embed header
+          # footer_format: '{branch} · {pusher}'
+          # more_format: '…and {count} more' # overflow line past max_commits
+          # webhook_username: '' # overrides the webhook's display name
+          # webhook_avatar_url: '' # overrides the webhook's avatar
+          # fail_on_error: true # false turns delivery failures into warnings
 ```
 
 ## Inputs
@@ -175,16 +197,53 @@ If you would rather keep a long format in the repository, let the workflow read 
 
 ## Outputs
 
-| id           | meaning                                                                   |
-| ------------ | ------------------------------------------------------------------------- |
-| `delivered`  | `'true'` if Discord accepted the message, `'false'` otherwise.            |
-| `message_id` | The Discord message id when one was returned, otherwise the empty string. |
-| `skipped`    | `'true'` when the push carried no commits and nothing was posted.         |
+| id           | meaning                                                                                               |
+| ------------ | ----------------------------------------------------------------------------------------------------- |
+| `delivered`  | `'true'` if Discord accepted the message, `'false'` otherwise.                                        |
+| `message_id` | The Discord message id when one was returned, otherwise the empty string.                             |
+| `skipped`    | `'true'` when nothing was posted: a push with no commits, or a release action other than `published`. |
 
 ## Posting into a thread or forum post
 
 Set `thread_id` to the id of an existing thread or forum post.
 The action routes the message there instead of into the channel itself.
+
+## Announcing releases
+
+The action also handles the `release` event.
+It posts when a release is published — stable or prerelease — and ignores every other release action (`created`, `edited`, `deleted`, …): those end the step successfully with `skipped` set to `'true'`.
+
+```yaml
+name: Notify Discord of releases
+on:
+  release:
+    types: [published]
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: Lord-ZuzurNC/discord-commit-webhook@v1
+        with:
+          webhook_url: ${{ secrets.DISCORD_WEBHOOK_URL }}
+```
+
+The embed carries the release notes as its description, links its header to the release page, and is stamped with the publication time.
+Notes longer than Discord's 4096-character limit are cut, with a trailing link to the full notes.
+
+The shared inputs apply: `color`, `repo_name`, `thread_id` and the webhook overrides work as for a push.
+`hide_links` drops every link, including any URL inside the notes.
+`censor_username` and `censor_names` mask the publisher exactly as they mask a pusher, in the embed and inside the notes.
+
+Two inputs control the layout:
+
+| input                   | placeholders                         | default                  |
+| ----------------------- | ------------------------------------ | ------------------------ |
+| `release_title_format`  | `{repo}` `{tag}` `{name}` `{author}` | `🏷️ New release: {name}` |
+| `release_footer_format` | `{repo}` `{tag}` `{author}`          | `{repo} · {tag}`         |
+
+`{name}` is the release title, falling back to the tag when the release has none.
+`{author}` is the GitHub login of whoever published it.
+`release_footer_format` lays out the line shown above the title, which links to the release.
 
 ## Getting a Discord webhook URL
 

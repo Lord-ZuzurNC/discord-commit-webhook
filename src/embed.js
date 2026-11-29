@@ -74,7 +74,7 @@ function branchShortName(ref) {
   return typeof ref === 'string' ? ref : '';
 }
 
-function repoDisplayName(config, payload) {
+export function repoDisplayName(config, payload) {
   return config.repoName ? config.repoName : (payload.repository?.full_name ?? '');
 }
 

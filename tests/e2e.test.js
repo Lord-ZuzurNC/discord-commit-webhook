@@ -371,6 +371,113 @@ test('E2E: no credential value appears in the captured stdout/stderr logs', asyn
   rmSync(dir, { recursive: true, force: true });
 });
 
+function baseReleasePayload(overrides = {}) {
+  return {
+    action: 'published',
+    repository: { full_name: 'acme/widgets' },
+    release: {
+      tag_name: 'v1.2.0',
+      name: 'Widgets 1.2',
+      body: '## Changes\n\n- faster widgets',
+      html_url: 'https://github.com/acme/widgets/releases/tag/v1.2.0',
+      published_at: '2026-02-01T09:00:00Z',
+      author: { login: 'octocat' },
+    },
+    ...overrides,
+  };
+}
+
+test('E2E: a published release delivers the release embed', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'e2e-'));
+  const outputPath = join(dir, 'outputs.env');
+  writeFileSync(outputPath, '');
+
+  const { port, received, close } = await startFakeWebhookServer([
+    () => ({ status: 200, body: { id: 'release-message-1' } }),
+  ]);
+  t.after(() => close());
+
+  const eventPath = writeEventFile(dir, baseReleasePayload());
+  const env = baseActionEnv({
+    port,
+    eventPath,
+    overrides: { GITHUB_OUTPUT: outputPath, GITHUB_EVENT_NAME: 'release' },
+  });
+
+  const { code, stderr } = await runAction(env);
+  assert.equal(code, 0, `expected success exit code, stderr: ${stderr}`);
+  assert.equal(received.length, 1);
+
+  const embed = received[0].body.embeds[0];
+  assert.equal(embed.title, '🏷️ New release: Widgets 1.2');
+  assert.equal(embed.author.name, 'acme/widgets · v1.2.0');
+  assert.equal(embed.author.url, 'https://github.com/acme/widgets/releases/tag/v1.2.0');
+  assert.equal(embed.description, '## Changes\n\n- faster widgets');
+  assert.equal(embed.timestamp, '2026-02-01T09:00:00Z');
+
+  const outputs = require_outputs(outputPath);
+  assert.equal(outputs.delivered, 'true');
+  assert.equal(outputs.skipped, 'false');
+  assert.equal(outputs.message_id, 'release-message-1');
+
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('E2E: a release action other than published skips delivery and exits 0', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'e2e-'));
+  const outputPath = join(dir, 'outputs.env');
+  writeFileSync(outputPath, '');
+
+  const { port, received, close } = await startFakeWebhookServer([
+    () => ({ status: 200, body: { id: 'should-not-be-used' } }),
+  ]);
+  t.after(() => close());
+
+  const eventPath = writeEventFile(dir, baseReleasePayload({ action: 'edited' }));
+  const env = baseActionEnv({
+    port,
+    eventPath,
+    overrides: { GITHUB_OUTPUT: outputPath, GITHUB_EVENT_NAME: 'release' },
+  });
+
+  const { code, stdout, stderr } = await runAction(env);
+  assert.equal(code, 0, `expected success exit code, stderr: ${stderr}`);
+  assert.equal(received.length, 0, 'nothing should have been posted');
+  assert.match(stdout, /::notice::.*edited/);
+
+  const outputs = require_outputs(outputPath);
+  assert.equal(outputs.skipped, 'true');
+  assert.equal(outputs.delivered, 'false');
+  assert.equal(outputs.message_id, '');
+
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('E2E: an unsupported event fails the step naming both accepted events', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'e2e-'));
+  const outputPath = join(dir, 'outputs.env');
+  writeFileSync(outputPath, '');
+
+  const { port, received, close } = await startFakeWebhookServer([
+    () => ({ status: 200, body: { id: 'should-not-be-used' } }),
+  ]);
+  t.after(() => close());
+
+  const eventPath = writeEventFile(dir, basePushPayload());
+  const env = baseActionEnv({
+    port,
+    eventPath,
+    overrides: { GITHUB_OUTPUT: outputPath, GITHUB_EVENT_NAME: 'pull_request' },
+  });
+
+  const { code, stdout } = await runAction(env);
+  assert.notEqual(code, 0);
+  assert.equal(received.length, 0);
+  assert.match(stdout, /::error::.*"push" and "release"/);
+
+  rmSync(dir, { recursive: true, force: true });
+});
+
 function require_outputs(path) {
   const content = readFileSync(path, 'utf8');
   const outputs = {};

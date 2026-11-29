@@ -17,6 +17,8 @@ const INPUT_KEYS = [
   'INPUT_WEBHOOK_USERNAME',
   'INPUT_WEBHOOK_AVATAR_URL',
   'INPUT_FAIL_ON_ERROR',
+  'INPUT_RELEASE_TITLE_FORMAT',
+  'INPUT_RELEASE_FOOTER_FORMAT',
 ];
 
 function clearInputs() {
@@ -214,4 +216,35 @@ test('readInputs returns a fully resolved config from real INPUT_* env vars', ()
   assert.equal(config.webhookUsername, 'Bot');
   assert.equal(config.webhookAvatarUrl, 'https://example.com/avatar.png');
   assert.equal(config.failOnError, false);
+});
+
+// --- Release format inputs: read through FORMAT_SPECS like every other format. ---
+
+test('release format inputs fall back to their defaults when unset', () => {
+  setDefaultInputs();
+  const config = readInputs(core);
+  assert.equal(config.releaseTitleFormat, '🏷️ New release: {name}');
+  assert.equal(config.releaseFooterFormat, '{repo} · {tag}');
+});
+
+test('release format inputs take the workflow value when set', () => {
+  setDefaultInputs({
+    INPUT_RELEASE_TITLE_FORMAT: '🚀 {tag} by {author}',
+    INPUT_RELEASE_FOOTER_FORMAT: '{repo}',
+  });
+  const config = readInputs(core);
+  assert.equal(config.releaseTitleFormat, '🚀 {tag} by {author}');
+  assert.equal(config.releaseFooterFormat, '{repo}');
+});
+
+test('an unknown placeholder in a release format fails at input-reading time', () => {
+  setDefaultInputs({ INPUT_RELEASE_FOOTER_FORMAT: '{repo} · {name}' });
+  assert.throws(
+    () => readInputs(core),
+    (err) => {
+      assert.match(err.message, /release_footer_format/);
+      assert.match(err.message, /\{name\}/);
+      return true;
+    },
+  );
 });
