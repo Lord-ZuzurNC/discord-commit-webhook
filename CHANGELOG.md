@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0](https://github.com/Lord-ZuzurNC/discord-commit-webhook/compare/v1.5.1...v1.6.0) (2026-11-29)
+
+
+### Features
+
+* support the release event ([#16](https://github.com/Lord-ZuzurNC/discord-commit-webhook/issues/16)) ([56d6ca5](https://github.com/Lord-ZuzurNC/discord-commit-webhook/commit/56d6ca5fbb357097aefde0c1cc8eb949353929d2))
+
 ## [1.5.1](https://github.com/Lord-ZuzurNC/discord-commit-webhook/compare/v1.5.0...v1.5.1) (2026-11-29)
 
 
