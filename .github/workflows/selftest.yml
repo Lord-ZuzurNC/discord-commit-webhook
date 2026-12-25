@@ -15,7 +15,7 @@ jobs:
     name: Working tree (uses ./)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Default settings
         uses: ./
@@ -75,13 +75,13 @@ jobs:
           echo "skipped    = ${{ steps.identity.outputs.skipped }}"
 
   published:
-    name: Published tag (uses @v1)
+    name: Published release (pinned SHA)
     runs-on: ubuntu-latest
     steps:
       # No checkout needed: the action is resolved from its own repository.
-      - name: Published v1
-        uses: Lord-ZuzurNC/discord-commit-webhook@v1
+      - name: Published release
+        uses: Lord-ZuzurNC/discord-commit-webhook@4974b7539b95974ae8b36b8f7c94d8025f646793 # v1.6.1
         with:
           webhook_url: ${{ secrets.DISCORD_WEBHOOK_URL }}
           color: '2ecc71'
-          repo_name: 'selftest · published @v1'
+          repo_name: 'selftest · published release'
